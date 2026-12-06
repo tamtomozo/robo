@@ -1741,7 +1741,8 @@ function chaseYaw(yaw, P, dt) {
 
 // 地面とそこに描くもの（地面・脈動・装飾・焦げ跡・蜘蛛の巣・センサー範囲・ボスの予兆）。
 // v = 描く範囲 { x0, y0, x1, y1 }（m）。3D 表示（view3d.js）も地面の絵としてこれを使う
-function drawFloor(ctx, w, v, inView) {
+// sensor = false ならセンサー範囲の輪を描かない（3D 表示は view3d.js が立体の輪で描く）
+function drawFloor(ctx, w, v, inView, sensor = true) {
   const P = w.player;
   w.geo.drawGround(ctx, w, v);
   const sk = w.surge.k, sb = sk > 0 ? surgeBreath(w) : 0;
@@ -1762,7 +1763,7 @@ function drawFloor(ctx, w, v, inView) {
   if (w.webs.length) drawWebs(ctx, w);
 
   // センサー範囲
-  if (!w.result) {
+  if (sensor && !w.result) {
     ctx.save();
     ctx.strokeStyle = 'rgba(140,255,190,0.18)';
     ctx.lineWidth = 0.15;
@@ -1783,9 +1784,9 @@ function drawFloor(ctx, w, v, inView) {
   if (w.hazards.length) drawHazards(ctx, w);
 }
 
-// 地面に落ちているもの（土煙・鉱石・ブースター）
-function drawFloorItems(ctx, w, inView) {
-  for (const f of w.fx) if (f.type === 'dust' && inView(f.x, f.y, 3)) drawFx(ctx, f);
+// 地面に落ちているもの（土煙・鉱石・ブースター）。dust = false なら土煙は描かない（3D 表示は fx3d.js で立体に描く）
+function drawFloorItems(ctx, w, inView, dust = true) {
+  if (dust) for (const f of w.fx) if (f.type === 'dust' && inView(f.x, f.y, 3)) drawFx(ctx, f);
 
   // 鉱石
   for (const o of w.ores) {

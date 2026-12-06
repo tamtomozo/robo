@@ -1,20 +1,25 @@
 'use strict';
 // =====================================================================
-//  3D 表示（試作）：戦闘画面を 3D で描く
+//  3D 表示：戦闘画面を 3D で描く
 //   ・ゲームの計算（battle.js の simulate）は 2D のまま。ここは描き方だけを受け持つ
 //     （View3D.on のあいだ、battle.js は drawWorld の代わりに View3D.render を呼ぶ）
 //   ・視点は自機の背後：後ろ上から、進む向きを奥にして見る。カメラは機体の向きに遅れてついていく
 //     （北を上にした見下ろしは 2D 表示で見る）
 //   ・地面 … 2D の地面の絵（battle.js の drawFloor など）を、カメラに映る範囲（カメラの向きに合わせて回した範囲）だけ
-//            毎フレーム描いて地面に貼る
+//            描いて地面に貼る。重いので数フレームに1回だけ描き直す（drawGround）。エネミーと一緒に動く丸い影・
+//            センサーの輪などは、遅れて見えないよう立体で毎フレーム描く（drawMarks）
 //   ・岩・洞窟の壁・荒野の外の崖 … 立体で作る。光が当たり、影を落とす。自機を隠す岩は半透明にする
-//   ・機体・エネミー … 2D の絵（真上から見た絵）を1枚の画像（アトラス）にまとめて描き、地面と平行な板に貼る
+//   ・機体 … パーツの 3D モデル（js/mech-models.js。作り方は tools/blender/）を組み立てて立体で描く（mech3d.js）。
+//            光が当たり、影を落とす。地底文明のマシンは同じ形を塗り替える。モデルの無いパーツを付けた機体は板で描く
+//   ・エネミー … 3D モデル（enemy3d.js）で描く。モデルの無い種類は、2D の絵（真上から見た絵）を
+//            1枚の画像（アトラス）にまとめて描き、地面と平行な板に貼る
 //            （少し浮かせて置く。ジャンプ・蜘蛛の跳躍は板ごと持ち上げる）。HP バーは画面に重ねて描く（drawOverlay）
-//   ・弾・爆発 … 機体の板より少し上の、地面と平行な透明な板に描く
+//   ・弾 … 立体で描く（shot3d.js）。爆発・煙・土煙・火花などの効果も立体で描く（fx3d.js）
 //   ・HUD・画面の色（洞窟の暗さなど）は今までどおり 2D のキャンバス（#battle）に描き、3D の上に重ねる
-//   ・設定は localStorage（VIEW_KEY：'2d' / '3d'）。戦闘中の一時停止メニュー（#pause-menu）で切り替える
+//   ・設定は localStorage（VIEW_KEY：'2d' / '3d'。はじめは 2D）。戦闘中の一時停止メニュー（#pause-menu）で切り替える
 //     2D の向き（TURN2D_KEY：'north' 北が上 / 'behind' 背後。画面ごと回す。描くのは battle.js の drawWorld）の設定もここで持つ
-//   ・Three.js（js/lib/three.min.js・r128）は 3D を選んだときだけ読み込む。読めない環境では 2D のまま
+//   ・Three.js（js/lib/three.min.js・r128）と機体のモデル（js/mech-models.js）は 3D を選んだときだけ読み込む。
+//     読めない・WebGL が使えない環境では 2D のまま
 // =====================================================================
 
 const VIEW_KEY = 'iron_wasteland_view';
@@ -24,7 +29,6 @@ const View3D = {
   TILT: 35,         // カメラの角度（水平から・度）
   FOV: 40,          // カメラの縦の画角（度）
   UNIT_H: 0.5,      // 機体・エネミーの板の高さ（m）
-  AIR_H: 0.6,       // 弾の層の高さ（機体の板より上）
   JUMP_H: 3.2,      // ジャンプの最高点の高さ（m）
   LIFT_M: 4,        // エネミーの絵の高さ（ENEMY_ART の lift）1 あたりの高さ（m）
   CLIFF: 7,         // 荒野の外の低い土地の深さ（m）
@@ -34,7 +38,7 @@ const View3D = {
   on: false,       // いま 3D で描いているか
   ready: false,    // WebGL の準備ができたか
   failed: false,   // 3D を始められなかった（2D のまま）
-  loading: null,   // three.min.js の読み込み（Promise）
+  loading: null,   // three.min.js・mech-models.js の読み込み（Promise）
   B: null,         // 戦闘画面（Battle）
   world: null,     // 立体を作ったワールド（変わったら作り直す）
   yaw: null,           // カメラの向いている方角（ワールドの角度）。null = 次の描画で機体の向きに合わせる
@@ -79,16 +83,24 @@ const View3D = {
     this.syncUI();
   },
 
+  // Three.js と機体の 3D モデル（js/mech-models.js）を読み込む。モデルが読めなくても 3D は使える（機体は板で描く）
   load() {
-    if (window.THREE) return Promise.resolve(true);
+    if (window.THREE && typeof MECH_MODELS !== 'undefined') return Promise.resolve(true);
     if (!this.loading) {
-      this.loading = new Promise(res => {
+      const meta = document.querySelector('meta[name="game-version"]');
+      const v = meta ? '?v=' + meta.content : '';
+      const script = src => new Promise(res => {
         const s = document.createElement('script');
-        s.src = 'js/lib/three.min.js';
-        s.onload = () => res(!!window.THREE);
+        s.src = src;
+        s.onload = () => res(true);
         s.onerror = () => res(false);
         document.head.appendChild(s);
       });
+      this.loading = (window.THREE ? Promise.resolve(true) : script('js/lib/three.min.js'))
+        .then(ok => {
+          if (!ok || !window.THREE) return false;
+          return script('js/mech-models.js' + v).then(() => true);
+        });
     }
     return this.loading;
   },
@@ -99,8 +111,8 @@ const View3D = {
     this.on = false;
     this.hide();
     if (!this.want) return;
-    if (window.THREE) { this.enable(); return; }
-    this.load().then(ok => {
+    if (window.THREE && typeof MECH_MODELS !== 'undefined') { this.enable(); return; }
+    this.load().then(ok => {   // 読み込み中は 2D で描く（battle.js の frame）
       if (this.B !== B || !B.running || !this.want) return;
       if (ok) this.enable();
       else this.fail();
@@ -112,6 +124,7 @@ const View3D = {
     this.on = false;
     this.hide();
     this.clearWorld();
+    this.clearMechs();
   },
 
   // 2D / 3D の切り替え（一時停止メニューから）
@@ -126,7 +139,7 @@ const View3D = {
       addLog(B.world, T('B117' /* 表示切替：2D */), '#ffd24a');
       return;
     }
-    this.turnOn(B, () => addLog(B.world, T('B118' /* 表示切替：3D（試作） */), '#ffd24a'));
+    this.turnOn(B, () => addLog(B.world, T('B118' /* 表示切替：3D */), '#ffd24a'));
   },
 
   turnOn(B, done) {
@@ -141,6 +154,7 @@ const View3D = {
     if (!this.ready && (this.failed || !this.setup())) { this.fail(); return false; }
     this.on = true;
     this.yaw = null;   // カメラは最初から機体の後ろに置く
+    this.gLast = null; // 地面の絵はすぐ描き直す（2D にしていた間に変わっているかもしれない）
     this.cv.style.display = 'block';
     this.resize();
     return true;
@@ -193,7 +207,6 @@ const View3D = {
       scene.add(this.hemi, this.sun, this.sun.target, this.lamp);
 
       this.ground = this.makeLayer(false);
-      this.air = this.makeLayer(true);
 
       // 機体・エネミーの絵を並べる画像（アトラス）と、それを貼る板
       const ac = document.createElement('canvas');
@@ -201,6 +214,11 @@ const View3D = {
       this.atlas.g.liftByCaller = true;   // 蜘蛛の跳躍などの高さは絵に描かず、板を持ち上げて表す（enemy-art.js）
       this.cardMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
       this.cards = [];
+      this.mechs = new Map();   // 機体（battle.js の自機・対戦相手）→ 3D モデル（mech3d.js）
+      this.bosses = new Map();  // ボス → 3D モデル（enemy3d.js）
+      Shot3D.setup(scene);
+      Fx3D.setup(scene);
+      this.setupMarks();
       this.ready = true;
       return true;
     } catch (e) {
@@ -210,7 +228,7 @@ const View3D = {
     }
   },
 
-  // 地面（air = false）と弾の層（air = true）：2D の絵を描くキャンバスと、それを貼る水平な板
+  // 地面の層：2D の絵を描くキャンバスと、それを貼る水平な板（air = true は透明な層。今は使っていない）
   // 地面は絵の無い所（荒野の外など）を描かずに抜く（下の崖・低い土地が見える）
   makeLayer(air) {
     const cv = document.createElement('canvas');
@@ -292,13 +310,12 @@ const View3D = {
     x0 -= px; x1 += px; z0 -= pz * 1.5; z1 += pz;
     const bw = x1 - x0, bh = z1 - z0;
     // 地面の画像の細かさ（1m あたりのピクセル数）。画面の細かさ以上にはしない。全体のピクセル数に上限
-    const budget = this.lowSpec() ? 1.4e6 : 3.6e6;
+    //   絵は数フレームおきに描き直して GPU へ送るので、大きいほど重い。2.0e6 で 1m あたり画面の約半分の細かさ（ズーム 1 で約 1700×1180）
+    const budget = this.lowSpec() ? this.GROUND_PX_LOW : this.GROUND_PX;
     const maxT = Math.min(this.r.capabilities.maxTextureSize, 4096);
     const ppm = Math.min(B.zoom * B.dpr, Math.sqrt(budget / (bw * bh)), maxT / bw, maxT / bh);
     this.ground.ppm = ppm;
-    this.air.ppm = ppm * 0.75;
     this.sizeCanvas(this.ground, Math.ceil(bw * ppm), Math.ceil(bh * ppm), this.ground.mesh.material);
-    this.sizeCanvas(this.air, Math.ceil(bw * ppm * 0.75), Math.ceil(bh * ppm * 0.75), this.air.mesh.material);
     // 遠くは霞ませて背景の色に溶かす
     this.fog.near = D * 1.15;
     this.fog.far = far * 1.12;
@@ -312,7 +329,7 @@ const View3D = {
     return this.vg;
   },
 
-  // カメラの向き：機体の向きに遅れてついていく（battle.js の chaseYaw。2D の背後の向きと同じ動き）
+  // カメラの向き：機体の向きに遅れてついていく（battle.js の chaseYaw）
   updateYaw(w, B, dt) {
     this.yaw = chaseYaw(this.yaw, w.player, dt);
   },
@@ -353,8 +370,9 @@ const View3D = {
       y0: Math.min(...cs.map(c => c[1])), y1: Math.max(...cs.map(c => c[1])),
     };
     this.drawGround(w, F, R);
+    this.drawMarks(w, R);
     this.drawAir(w, F, R);
-    this.drawCards(w, B, R);
+    this.drawCards(w, B, R, dt);
     this.fadeRocks(w, dt);
 
     // 太陽は注視点の左上奥から。影の画素の境目に合わせて動かし、影の縁がちらつかないようにする
@@ -382,71 +400,154 @@ const View3D = {
     L.mesh.rotation.y = Math.atan2(-F.fx, -F.fy);
   },
 
-  // 地面の層：2D と同じ地面の絵 ＋ 鉱石など ＋ 機体・エネミーの影
+  // 地面の層：2D と同じ地面の絵 ＋ 鉱石など ＋ 足元の光
+  //   絵を描いて GPU へ送るのは重いので、描き直すのは GROUND_EVERY フレームに1回だけにする。
+  //   描き直さないフレームは前の絵をそのまま使う（板は描いたときのワールドの位置に置いたままなので、ずれない）。
+  //   カメラが大きく動いたとき・回ったとき・大きさが変わったときは、すぐ描き直す。
+  //   エネミーと一緒に動く影・センサーの輪などは、遅れて見えないよう立体で毎フレーム描く（drawMarks）
+  GROUND_EVERY: 2,
+  GROUND_PX: 2.0e6,       // 地面の絵の画素数の上限（画面の小さい端末は GROUND_PX_LOW）
+  GROUND_PX_LOW: 0.9e6,
   drawGround(w, F, R) {
     const L = this.ground, g = L.g;
+    const last = this.gLast, every = this.lowSpec() ? this.GROUND_EVERY + 1 : this.GROUND_EVERY;
+    this.gCount = (this.gCount || 0) + 1;
+    if (last && last.w === w && last.geom === this.geomKey && last.ppm === L.ppm && this.gCount < every &&
+      Math.hypot(this.tx - last.tx, this.ty - last.ty) < 3 && Math.abs(angDiff(this.yaw, last.yaw)) < 0.06) return;
+    this.gCount = 0;
+    this.gLast = { w, geom: this.geomKey, ppm: L.ppm, tx: this.tx, ty: this.ty, yaw: this.yaw };
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, L.cv.width, L.cv.height);
     this.layerTransform(L, F);
     const inView = (x, y, m = 0) => x > R.x0 - m && x < R.x1 + m && y > R.y0 - m && y < R.y1 + m;
-    drawFloor(g, w, R, inView);
-    drawFloorItems(g, w, inView);
+    drawFloor(g, w, R, inView, false);      // センサーの輪は立体で描く（drawMarks）
+    drawFloorItems(g, w, inView, false);   // 土煙は立体で描く（fx3d.js）
 
-    // 影と足元の光（板に立てた絵には影を描かず、ここで地面に落とす）
+    // 足元の光（大地の脈動・レア個体・地底のマシン）
     const sk = w.surge.k, sb = sk > 0 ? surgeBreath(w) : 0;
     for (const e of w.enemies) {
-      if (e.robot) { this.mechShadow(g, w, e); continue; }
+      if (e.robot) { if (e.skin && sk > 0.05) drawSurgeAura(g, e, sk, sb); continue; }
       if (e.buried || !inView(e.x, e.y, 20)) continue;
       if (sk > 0.05) drawSurgeAura(g, e, sk, sb);
       if (e.rare) drawRareAura(g, e, w.time, false);
-      this.enemyShadow(g, e);
     }
-    this.mechShadow(g, w, w.player);
     w.geo.drawSealed(g, w);
     L.tex.needsUpdate = true;
     this.placeLayer(L, F, 0);
   },
 
-  mechShadow(g, w, P) {
-    if (P.dead) return;
-    const lift = P.air > 0 ? Math.sin(Math.PI * (1 - P.air / P.airMax)) : 0;
-    g.fillStyle = `rgba(0,0,0,${0.3 - 0.12 * lift})`;
-    g.beginPath();
-    g.ellipse(P.x + 0.35 + 1.2 * lift, P.y + 0.45 + 1.5 * lift, 1.5 * (1 - 0.2 * lift), 1.35 * (1 - 0.2 * lift), 0, 0, Math.PI * 2);
-    g.fill();
-    if (P.skin && w.surge.k > 0.05) drawSurgeAura(g, P, w.surge.k, surgeBreath(w));   // 脈動に共鳴する地底のマシン
-    if (w.vs) {   // 対戦：足元に色の輪（自機は青、相手は赤）
-      g.strokeStyle = P.rival ? 'rgba(255,90,70,0.8)' : 'rgba(90,180,255,0.8)';
-      g.lineWidth = 0.18;
-      circle(g, P.x, P.y, 2.1);
-      g.stroke();
+  // ------------------------------------------------------------ 地面の印（毎フレーム、立体で描く）
+  // 丸い影（3D モデルの無いもの・小さいエネミー）・センサー範囲の点線の輪・対戦の足元の輪
+  setupMarks() {
+    const disc = new THREE.CircleGeometry(1, 18);
+    disc.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x120c08, transparent: true, opacity: 0.3, depthWrite: false });
+    this.blob = { geo: disc, mat, mesh: null, cap: 0 };
+    this.rings = [];       // 使い回す輪のメッシュ
+    this.ringGeo = {};     // 半径・点線 → 形
+  },
+
+  fitBlobs(need) {
+    const B = this.blob;
+    if (B.cap >= need) return;
+    if (B.mesh) { this.scene.remove(B.mesh); B.mesh.dispose(); }
+    B.cap = Math.max(64, B.cap * 2, need);
+    B.mesh = new THREE.InstancedMesh(B.geo, B.mat, B.cap);
+    B.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    B.mesh.frustumCulled = false;
+    B.mesh.renderOrder = 0;
+    this.scene.add(B.mesh);
+  },
+
+  // 地面に寝かせた輪（dash = true なら点線。2D と同じく 1.2m おき）
+  ringGeom(r, width, dash) {
+    const key = `${r.toFixed(2)},${width},${dash}`;
+    let g = this.ringGeo[key];
+    if (g) return g;
+    const n = dash ? Math.max(6, Math.round(Math.PI * r / 1.2)) : 1;   // 点の数
+    const span = dash ? Math.PI / n : Math.PI * 2;                    // 1つの点の角度
+    const sub = dash ? Math.max(1, Math.ceil(span * r / 0.6)) : 64;
+    const pos = [], idx = [];
+    for (let k = 0; k < n; k++) {
+      const a0 = k * 2 * Math.PI / n, base = pos.length / 3;
+      for (let j = 0; j <= sub; j++) {
+        const a = a0 + span * j / sub, c = Math.cos(a), s = Math.sin(a);
+        pos.push(c * (r - width / 2), 0, s * (r - width / 2), c * (r + width / 2), 0, s * (r + width / 2));
+        if (j) { const v = base + j * 2; idx.push(v - 2, v, v - 1, v - 1, v, v + 1); }
+      }
     }
+    g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    return (this.ringGeo[key] = g);
   },
 
-  enemyShadow(g, e) {
-    const one = (x, y, rx, ry, a) => {
-      g.fillStyle = `rgba(18,12,8,${a})`;
-      g.beginPath();
-      g.ellipse(x + rx * 0.2, y + ry * 0.3, rx, ry, 0, 0, Math.PI * 2);
-      g.fill();
-    };
-    if (e.segs) e.segs.forEach((s, i) => one(s.x, s.y, (3.2 - i * 0.28) * 1.2, (3.2 - i * 0.28) * 1.0, 0.25));
-    const h = this.liftOf(e);   // 高く跳んでいるほど影は小さく薄い
-    one(e.x, e.y, e.r * 1.15 * (1 - 0.25 * h), e.r * 0.95 * (1 - 0.25 * h), 0.32 * (1 - 0.35 * h));
-  },
-
-  // 弾の層：弾・爆発など（地面から AIR_H の高さに浮かせる）
-  drawAir(w, F, R) {
-    const L = this.air, g = L.g;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, L.cv.width, L.cv.height);
-    this.layerTransform(L, F);
+  drawMarks(w, R) {
     const inView = (x, y, m = 0) => x > R.x0 - m && x < R.x1 + m && y > R.y0 - m && y < R.y1 + m;
-    drawShotsFx(g, w, inView);
-    L.tex.needsUpdate = true;
-    this.placeLayer(L, F, this.AIR_H);
+    // 丸い影：[x, y, 横の半径, 縦の半径]
+    const blobs = [];
+    const one = (x, y, rx, ry) => blobs.push([x + rx * 0.2, y + ry * 0.3, rx, ry]);
+    const mechBlob = P => {
+      if (P.dead || this.useModel(P)) return;   // 3D モデルの機体は本当の影を落とす
+      const lift = P.air > 0 ? Math.sin(Math.PI * (1 - P.air / P.airMax)) : 0;
+      blobs.push([P.x + 0.35 + 1.2 * lift, P.y + 0.45 + 1.5 * lift, 1.5 * (1 - 0.2 * lift), 1.35 * (1 - 0.2 * lift)]);
+    };
+    for (const e of w.enemies) {
+      if (e.robot) { mechBlob(e); continue; }
+      if (e.buried || !inView(e.x, e.y, 20)) continue;
+      // 3D モデルのエネミーは本当の影を落とす（小さい種類を除く）
+      if (this.modeled(e) && (e.def.boss || Enemy3D.castsShadow(e.type))) continue;
+      if (e.segs) e.segs.forEach((s, i) => one(s.x, s.y, (3.2 - i * 0.28) * 1.2, (3.2 - i * 0.28) * 1.0));
+      const h = this.liftOf(e);   // 高く跳んでいるほど影は小さい
+      one(e.x, e.y, e.r * 1.15 * (1 - 0.25 * h), e.r * 0.95 * (1 - 0.25 * h));
+    }
+    mechBlob(w.player);
+    if (blobs.length) this.fitBlobs(blobs.length);
+    const B = this.blob;
+    if (B.mesh) {
+      const m4 = new THREE.Matrix4();
+      blobs.forEach(([x, y, rx, ry], i) => {
+        m4.makeScale(rx, 1, ry).setPosition(x, 0.02, y);
+        B.mesh.setMatrixAt(i, m4);
+      });
+      B.mesh.count = blobs.length;
+      B.mesh.visible = blobs.length > 0;
+      if (blobs.length) B.mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 輪：[x, y, 半径, 太さ, 点線, 色, 濃さ]
+    const rings = [];
+    const P = w.player;
+    if (!w.result && !P.dead) {
+      rings.push([P.x, P.y, P.st.sensor, 0.15, true, 0x8cffbe, 0.18]);
+      if (w.vs && !w.rival.dead) rings.push([w.rival.x, w.rival.y, w.rival.st.sensor, 0.15, true, 0xff7864, 0.16]);
+    }
+    if (w.vs) for (const M of [P, w.rival]) if (!M.dead) rings.push([M.x, M.y, 2.1, 0.18, false, M.rival ? 0xff5a46 : 0x5ab4ff, 0.8]);
+    while (this.rings.length < rings.length) {
+      const m = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+      m.renderOrder = 0;
+      this.scene.add(m);
+      this.rings.push(m);
+    }
+    this.rings.forEach((m, i) => {
+      const r = rings[i];
+      m.visible = !!r;
+      if (!r) return;
+      m.geometry = this.ringGeom(r[2], r[3], r[4]);
+      m.position.set(r[0], 0.03, r[1]);
+      m.material.color.setHex(r[5]);
+      m.material.opacity = r[6];
+    });
+  },
+
+  // 宙にあるもの：弾（shot3d.js）と、爆発・煙・土煙・火花などの効果（fx3d.js）。どちらも立体で描く
+  drawAir(w, F, R) {
+    const inView = (x, y, m = 0) => x > R.x0 - m && x < R.x1 + m && y > R.y0 - m && y < R.y1 + m;
+    Fx3D.setLight(this.hemi, this.sun);
+    Fx3D.render(w, inView);
+    Shot3D.render(w, inView);
   },
 
   // エネミーの高さ（ENEMY_ART の lift。0 = 接地）
@@ -467,12 +568,20 @@ const View3D = {
   },
 
   // 機体・エネミー：2D の絵をアトラスに並べて描き、地面と平行な板に貼る
-  drawCards(w, B, R) {
+  drawCards(w, B, R, dt) {
     const items = [];
     const inR = (x, y, s) => x > R.x0 - s && x < R.x1 + s && y > R.y0 - s && y < R.y1 + s;
+    const seen = new Set();
     const mech = (P, xray) => {
       if (P.dead) return;
       const lift = P.air > 0 ? Math.sin(Math.PI * (1 - P.air / P.airMax)) : 0;
+      if (this.useModel(P)) {   // 3D モデル（mech3d.js）で描く
+        const m = this.mechModel(P);
+        Mech3D.update(m, P, w, lift * this.JUMP_H, dt);
+        m.root.visible = true;
+        seen.add(P);
+        return;
+      }
       items.push({
         x: P.x, y: P.y, h: this.UNIT_H + lift * this.JUMP_H, s: 2.4,
         draw: g => {
@@ -486,11 +595,22 @@ const View3D = {
         },
       });
     };
+    Enemy3D.begin(this.scene);
+    const seenBoss = new Set();
     for (const e of w.enemies) {
       if (e.robot) { mech(e, false); continue; }
+      if (e.def.boss && Boss3D.has(e.type)) {   // ボスの 3D モデル（enemy3d.js）。地中にいる間は隠れる
+        Boss3D.update[e.type](Boss3D.get(this.bosses, this.scene, e), e, w);
+        seenBoss.add(e);
+        continue;
+      }
       if (e.buried) continue;   // 地中のボスは地面の盛り上がり（予兆）だけ
       const s = this.cardSize(e);
       if (!inR(e.x, e.y, s)) continue;
+      if (Enemy3D.has(e.type)) {   // 雑魚の 3D モデル（まとめて描く。enemy3d.js）
+        Enemy3D.add(e, this.liftOf(e) * this.LIFT_M);
+        continue;
+      }
       const art = enemyArtOf(e.type);
       items.push({
         x: e.x, y: e.y, h: this.UNIT_H + this.liftOf(e) * this.LIFT_M, s,
@@ -506,6 +626,9 @@ const View3D = {
       });
     }
     mech(w.player, B.xray);
+    for (const [P, m] of this.mechs) if (!seen.has(P)) m.root.visible = false;
+    Enemy3D.end(w);
+    for (const [e, Bm] of this.bosses) if (!seenBoss.has(e)) { Boss3D.dispose(this.scene, Bm); this.bosses.delete(e); }
 
     // 並べ方：大きいものから棚に詰める。入りきらなければ細かさを下げてやり直す
     const A = this.atlas, AW = A.cv.width, AH = A.cv.height;
@@ -570,6 +693,42 @@ const View3D = {
     for (let i = n; i < this.cards.length; i++) this.cards[i].visible = false;
   },
 
+  // ------------------------------------------------------------ 3D モデルの機体（mech3d.js）
+  // モデルのそろっていないパーツを付けた機体は板で描く（地底文明のマシン P.skin は同じ形を塗り替えて使う）
+  useModel(P) {
+    return typeof Mech3D !== 'undefined' && Mech3D.has(P.st.parts);
+  },
+
+  // 機体ごとのモデル。パーツを付け替えていたら作り直す
+  mechModel(P) {
+    const key = Mech3D.key(P.st.parts, P.skin);
+    let m = this.mechs.get(P);
+    if (m && m.key !== key) { this.scene.remove(m.root); Mech3D.dispose(m); m = null; }
+    if (!m) {
+      m = Mech3D.make(P.st.parts, P.skin);
+      m.key = key;
+      this.scene.add(m.root);
+      this.mechs.set(P, m);
+    }
+    return m;
+  },
+
+  clearMechs() {
+    if (!this.mechs) return;
+    for (const m of this.mechs.values()) { this.scene.remove(m.root); Mech3D.dispose(m); }
+    this.mechs.clear();
+    for (const Bm of this.bosses.values()) Boss3D.dispose(this.scene, Bm);
+    this.bosses.clear();
+    Enemy3D.clear();
+    Shot3D.clear();
+    Fx3D.clear();
+  },
+
+  // エネミーを 3D モデルで描くか（モデルのある種類。機体のエネミーは mech3d.js）
+  modeled(e) {
+    return !e.robot && (e.def.boss ? Boss3D.has(e.type) : Enemy3D.has(e.type));
+  },
+
   card(i) {
     if (!this.cards[i]) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.cardMat);
@@ -608,7 +767,7 @@ const View3D = {
   drawOverlay(ctx, w) {
     const B = this.B, fx = Math.cos(this.yaw), fy = Math.sin(this.yaw);
     drawEnemyBars(ctx, w, e => {
-      const h = this.UNIT_H + this.liftOf(e) * this.LIFT_M;
+      const h = (this.modeled(e) ? (e.def.boss ? Boss3D.barHeight(e) : Enemy3D.barHeight(e)) : this.UNIT_H) + this.liftOf(e) * this.LIFT_M;
       const p = this.screenPos(e.x, e.y, h);
       if (p.x < -60 || p.x > B.VW + 60 || p.y < -60 || p.y > B.VH + 60) return null;
       const q = this.screenPos(e.x - fy, e.y + fx, h);   // 右へ 1m の点
