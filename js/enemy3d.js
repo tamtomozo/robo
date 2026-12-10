@@ -105,7 +105,7 @@ const Enemy3D = {
       if (fr.glow) this.fit(fr.glow, list.length);
       for (const [e, h, K] of list) {
         const rot = enemyArtOf(e.type).rotate !== false;
-        const a = rot ? e.a : 0, k = e.r / K.meta.r, lg = rot ? (e.lunge || 0) * 0.3 : 0;
+        const a = rot ? e.a : 0, k = e.r / K.meta.r, lg = rot ? enemyPoseOffset(e) : 0;
         p.set(e.x + Math.cos(a) * lg, h, e.y + Math.sin(a) * lg);
         q.setFromAxisAngle(up, -a);
         s.set(k, k, k);

@@ -677,6 +677,17 @@ function pickMissileTarget(w, P, range, splash) {
   return top.length ? pick(top).e : null;
 }
 
+// 攻撃の反動（機体の速度に加える量。+ は後ろへ、- は前へ）。
+// 機体の速度は脚部の加速（accel）で移動の目標へ戻るので、加速の遅い脚部（ホバー）ほど長く流される
+const RECOIL = { shell: 12, missile: 3, gun: 0.5, flame: 0, melee: -6 };
+
+// 機体（自機・対戦相手）を (ux, uy) の向きへ power だけ押す。跳躍中は押さない（跳躍の勢いのまま進む）
+function pushRobot(P, ux, uy, power) {
+  if (!power || P.air > 0 || P.dead) return;
+  P.vx += ux * power;
+  P.vy += uy * power;
+}
+
 function fireArm(w, P, arm) {
   const d = arm.def, s = arm.side === 'L' ? -1 : 1;
   const fx = Math.cos(P.a), fy = Math.sin(P.a), rx = -fy, ry = fx;
@@ -687,6 +698,8 @@ function fireArm(w, P, arm) {
   w.stats.shots[arm.side] += d.type === 'melee' ? 1 : n;
   arm.recoil = 1;
   arm.flash = 0.06;
+  // 撃った反動で機体が後ろへ下がる（ブレードは逆に前へ踏み込む）。1回の攻撃につき1回
+  pushRobot(P, fx, fy, -RECOIL[d.type] || 0);
   const dmg = arm.perf.dmg;
   Sound.play({ gun: 'gun', shell: 'shell', missile: 'missile', flame: 'flame', melee: 'melee' }[d.type], { x: mx, y: my });
   if (d.type === 'melee') {
@@ -759,6 +772,8 @@ function knockEnemy(e, ux, uy, power) {
   const k = power * (e.type === 'troll' ? 1 / 3 : 1);
   e.vx += ux * k;
   e.vy += uy * k;
+  // 強く押されると怯んで、構えていた攻撃が止まる（キャノン・ブレード・ミサイル。トロールは重いので止まらない）
+  if (e.wind > 0 && k >= 8) { e.wind = 0; e.cd = Math.max(e.cd, 0.5); }
 }
 
 function damageEnemy(w, e, dmg, side) {
@@ -900,9 +915,15 @@ function updatePlayerShots(w, dt) {
   w.pshots = w.pshots.filter(s => s.life > 0 && w.geo.inside(w, s.x, s.y, -0.5));   // 岩壁・封鎖線で消える
 }
 
-function hurtPlayer(w, dmg) {
+// 被弾ノックバックの強さ（自機の速度に加える量）。一般エネミーの近接は種類、敵弾は弾の種類で決める。
+// ボスの突進・叩きつけ・咆哮・跳びかかりは、それぞれの技の中で別に押している
+const HURT_KNOCK = { scarab: 1.5, troll: 9, boss: 8, acid: 3, rock: 5, shard: 3, web: 1 };
+
+// 自機がダメージを受ける。(ux, uy) = 押される向き、knock = 押される強さ（HURT_KNOCK）
+function hurtPlayer(w, dmg, ux = 0, uy = 0, knock = 0) {
   const P = w.player;
   if (w.result || P.air > 0) return;   // ジャンプ中は無敵
+  pushRobot(P, ux, uy, knock);
   const real = dmg * w.fm.dmg * (1 + SURGE.dmg * w.surge.k) * 100 / (100 + P.st.def * 4);   // 下の層ほど・脈動中は被ダメージ増
   P.hp -= real;
   P.hit = 0.12;
@@ -929,6 +950,16 @@ function hurtPlayer(w, dmg) {
   }
 }
 
+// 近接の予備動作が終わったとき、構えたときの間合いからこれだけ離れていても当たる（m）
+const ENEMY_WIND_GRACE = 0.5;
+// 予備動作の進み具合（0 = 構えていない / 構え始め 〜 1 = 攻撃の直前）。描画（2D・3D）で使う
+function enemyWindP(e) { return e.wind > 0 && e.windMax ? 1 - e.wind / e.windMax : 0; }
+// 攻撃の踏み込み（前へ）と予備動作の身の引き（後ろへ）を合わせた、向きに沿ったずらし量（m）
+function enemyPoseOffset(e) {
+  const p = enemyWindP(e);
+  return (e.lunge || 0) * 0.3 - (p > 0 ? 0.28 * Math.sin(Math.min(1, p * 1.4) * Math.PI / 2) : 0);
+}
+
 function updateEnemies(w, dt) {
   const P = w.player;
   const frozen = !!w.result;
@@ -938,7 +969,7 @@ function updateEnemies(w, dt) {
     e.anim += dt;
     e.cd -= dt * (1 + SURGE.rate * rage);
     e.lunge = Math.max(0, e.lunge - dt * 4);
-    if (frozen) { e.vx *= 0.9; e.vy *= 0.9; continue; }
+    if (frozen) { e.vx *= 0.9; e.vy *= 0.9; e.wind = 0; continue; }
     if (e.def.boss) { BOSS_KINDS[e.type].update(w, e, dt * (1 + SURGE.boss * rage)); continue; }
 
     const dx = P.x - e.x, dy = P.y - e.y;
@@ -957,22 +988,43 @@ function updateEnemies(w, dt) {
         dvy = ux * sp * 0.6 * e.strafeDir;
         if (Math.random() < dt * 0.3) e.strafeDir *= -1;
       }
-      if (e.cd <= 0 && d < e.def.range && w.geo.los(w, e.x, e.y, P.x, P.y)) {
+      if (e.wind > 0) {
+        // 予備動作：構えた瞬間の向き（e.aim）に狙いを定めて足を止める。構え終わったら、その向きへ酸を吐く（横へ動けばよけられる）
+        dvx = dvy = 0;
+        e.a = e.aim;
+        e.wind -= dt * (1 + SURGE.rate * rage);
+        if (e.wind <= 0) {
+          e.wind = 0;
+          e.lunge = 1;
+          const ax = Math.cos(e.aim), ay = Math.sin(e.aim);
+          Sound.play('acid', { x: e.x, y: e.y });
+          w.eshots.push({ kind: 'acid', x: e.x + ax * e.r, y: e.y + ay * e.r, vx: ax * 16, vy: ay * 16, r: 0.4, dmg: e.def.dmg, life: 2.2 });
+        }
+      } else if (e.cd <= 0 && d < e.def.range && w.geo.los(w, e.x, e.y, P.x, P.y)) {
         e.cd = e.def.cd * rand(0.8, 1.2);
-        e.lunge = 1;
-        Sound.play('acid', { x: e.x, y: e.y });
-        w.eshots.push({ kind: 'acid', x: e.x + ux * e.r, y: e.y + uy * e.r, vx: ux * 16, vy: uy * 16, r: 0.4, dmg: e.def.dmg, life: 2.2 });
+        e.wind = e.windMax = Math.max(0.001, e.def.wind || 0);
+        e.aim = Math.atan2(uy, ux);
       }
     } else {
       dvx = mx * sp;
       dvy = my * sp;
       const reach = e.r + P.r + e.def.reach;
-      if (d < reach + 0.2 && e.cd <= 0) {
+      if (e.wind > 0) {
+        // 予備動作：足をほぼ止めて身を引く。構え終わったときにまだ届けば当たり、離れていれば空振り
+        dvx *= 0.15; dvy *= 0.15;
+        e.wind -= dt * (1 + SURGE.rate * rage);
+        if (e.wind <= 0) {
+          e.wind = 0;
+          e.lunge = 1;
+          if (d < reach + ENEMY_WIND_GRACE && !(P.air > 0)) {
+            Sound.play('bite', { x: e.x, y: e.y });
+            hurtPlayer(w, e.def.dmg, ux, uy, HURT_KNOCK[e.type] || 0);
+            if (e.type === 'troll') w.shake = Math.max(w.shake, 0.4);
+          }
+        }
+      } else if (d < reach + 0.2 && e.cd <= 0) {
         e.cd = e.def.cd;
-        e.lunge = 1;
-        Sound.play('bite', { x: e.x, y: e.y });
-        hurtPlayer(w, e.def.dmg);
-        if (e.type === 'troll') w.shake = Math.max(w.shake, 0.4);
+        e.wind = e.windMax = Math.max(0.001, e.def.wind || 0);
       }
       if (d < reach) { dvx *= 0.1; dvy *= 0.1; }
     }
@@ -1133,7 +1185,7 @@ function updateBoss(w, e, dt) {
       e.a = turnToward(e.a, Math.atan2(cy, cx), 2 * dt);
       dvx = Math.cos(e.a) * spd;
       dvy = Math.sin(e.a) * spd;
-      if (d < e.r + P.r + 0.4 && e.cd <= 0) { e.cd = 1; hurtPlayer(w, e.def.dmg); }
+      if (d < e.r + P.r + 0.4 && e.cd <= 0) { e.cd = 1; hurtPlayer(w, e.def.dmg, dx / d, dy / d, HURT_KNOCK.boss); }
       if (e.st <= 0) bossPick(w, e, d);
       break;
     }
@@ -1302,7 +1354,7 @@ function updateBoss(w, e, dt) {
     case 'slam_wind':
       // 予備動作：頭部を高く持ち上げる（描画側）
       if (e.st <= 0) {
-        if (d < 10 + P.r) hurtPlayer(w, 45);
+        if (d < 10 + P.r) hurtPlayer(w, 45, dx / d, dy / d, 18);   // 叩きつけの衝撃で外へ押し出される
         w.fx.push({ type: 'ring', x: e.x, y: e.y, life: 0.5, max: 0.5, size: 11 });
         addScorch(w, e.x, e.y, 6, 'rgba(40,25,15,0.3)');
         if (p2) bossRing(w, e, 16, rand(0, 1), 10, 10);   // 赤熱形態は叩きつけと同時に岩弾も飛ぶ
@@ -1398,7 +1450,8 @@ function updateEnemyShots(w, dt) {
     s.y += s.vy * dt;
     s.life -= dt;
     if (!P.dead && !(P.air > 0) && Math.hypot(P.x - s.x, P.y - s.y) < P.r + s.r) {   // ジャンプ中は頭上を越える
-      hurtPlayer(w, s.dmg);
+      const sv = Math.hypot(s.vx, s.vy) || 1;
+      hurtPlayer(w, s.dmg, s.vx / sv, s.vy / sv, HURT_KNOCK[s.kind] || 0);   // 弾の飛んできた向きへ押される
       s.life = 0;
       if (s.web) { addWeb(w, P.x, P.y); s.web = false; }
       const col = enemyShotArtOf(s.kind).hitColor;
@@ -2169,10 +2222,11 @@ function drawEnemy(ctx, e, bar = true) {
   const art = enemyArtOf(e.type);
   ctx.save();
   ctx.translate(e.x, e.y);
+  if (e.wind > 0) drawWindMark(ctx, e);
   ctx.save();
   if (art.rotate !== false) {
     ctx.rotate(e.a);
-    ctx.translate(e.lunge * 0.3, 0);
+    ctx.translate(enemyPoseOffset(e), 0);
   }
   art.draw(ctx, e);
   ctx.restore();
@@ -2182,6 +2236,26 @@ function drawEnemy(ctx, e, bar = true) {
     ctx.fillRect(-bw / 2, -e.r - 0.7, bw, 0.25);
     ctx.fillStyle = '#ff6a4a';
     ctx.fillRect(-bw / 2, -e.r - 0.7, bw * Math.max(0, e.hp / e.maxHp), 0.25);
+  }
+  ctx.restore();
+}
+
+// 攻撃の予備動作の予告（足元の赤い輪。スピッターは狙っている向きに線も引く）。原点 = エネミーの位置
+// 3D では輪を view3d.js の drawMarks が立体で描く（同じ半径・色）
+const WIND_MARK = { gap: 0.35, color: '255,74,42' };
+function drawWindMark(ctx, e) {
+  const p = enemyWindP(e), blink = Math.sin(p * Math.PI * 6) > 0 ? 1 : 0.6;
+  ctx.save();
+  ctx.strokeStyle = `rgba(${WIND_MARK.color},${(0.35 + 0.55 * p) * blink})`;
+  ctx.lineWidth = 0.14;
+  circle(ctx, 0, 0, e.r + WIND_MARK.gap);
+  ctx.stroke();
+  if (e.type === 'spitter' && e.aim != null) {
+    ctx.rotate(e.aim);
+    ctx.setLineDash([0.8, 0.6]);
+    ctx.lineWidth = 0.1;
+    ctx.strokeStyle = `rgba(${WIND_MARK.color},${0.15 + 0.4 * p})`;
+    ctx.beginPath(); ctx.moveTo(e.r + 0.4, 0); ctx.lineTo(e.r + 0.4 + 6 + 10 * p, 0); ctx.stroke();
   }
   ctx.restore();
 }

@@ -525,6 +525,12 @@ const View3D = {
       if (w.vs && !w.rival.dead) rings.push([w.rival.x, w.rival.y, w.rival.st.sensor, 0.15, true, 0xff7864, 0.16]);
     }
     if (w.vs) for (const M of [P, w.rival]) if (!M.dead) rings.push([M.x, M.y, 2.1, 0.18, false, M.rival ? 0xff5a46 : 0x5ab4ff, 0.8]);
+    // 攻撃の予備動作の予告（battle.js の drawWindMark と同じ輪。半径は種類ごとに決まるので形は使い回せる）
+    for (const e of w.enemies) {
+      if (!(e.wind > 0) || !inView(e.x, e.y, 5)) continue;
+      const p = enemyWindP(e), blink = Math.sin(p * Math.PI * 6) > 0 ? 1 : 0.6;
+      rings.push([e.x, e.y, e.r + WIND_MARK.gap, 0.14, false, 0xff4a2a, (0.35 + 0.55 * p) * blink]);
+    }
     while (this.rings.length < rings.length) {
       const m = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
       m.renderOrder = 0;
@@ -618,7 +624,7 @@ const View3D = {
         draw: g => {
           g.save();
           g.translate(e.x, e.y);
-          if (art.rotate !== false) { g.rotate(e.a); g.translate(e.lunge * 0.3, 0); }
+          if (art.rotate !== false) { g.rotate(e.a); g.translate(enemyPoseOffset(e), 0); }
           art.draw(g, e);
           g.restore();
           if (e.rare) drawRareAura(g, e, w.time, true);

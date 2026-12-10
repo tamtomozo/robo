@@ -81,9 +81,10 @@ const PARTS = {
 };
 
 const ENEMY_DEFS = {
-  scarab:  { name: T('enemy.scarab.name' /* サンドスカラベ */),   r: 0.6, hp: 22,  speed: 7.5, dmg: 3,  cd: 1.0, reach: 0.4 },
-  spitter: { name: T('enemy.spitter.name' /* アシッドスピッター */), r: 0.9, hp: 40,  speed: 4.2, dmg: 7,  cd: 2.8, range: 28 },
-  troll:   { name: T('enemy.troll.name' /* ロックトロール */),   r: 1.8, hp: 200, speed: 3.2, dmg: 22, cd: 2.2, reach: 0.8 },
+  // wind = 攻撃前の予備動作の秒数（構えている間は足を止め、構え終わったときに届かなければ空振り。battle.js の updateEnemies）
+  scarab:  { name: T('enemy.scarab.name' /* サンドスカラベ */),   r: 0.6, hp: 22,  speed: 7.5, dmg: 5,  cd: 1.0, reach: 0.4, wind: 0.25 },
+  spitter: { name: T('enemy.spitter.name' /* アシッドスピッター */), r: 0.9, hp: 40,  speed: 4.2, dmg: 11, cd: 2.8, range: 28, wind: 0.45 },
+  troll:   { name: T('enemy.troll.name' /* ロックトロール */),   r: 1.8, hp: 200, speed: 3.2, dmg: 32, cd: 2.2, reach: 0.8, wind: 0.7 },
   // boss: true のものはボス（行動は battle.js / boss-spider.js の BOSS_KINDS）。phase2Name = HP半分以下の形態名
   boss:    { name: T('enemy.boss.name' /* 砂礫王グラヴォルム */), r: 4.5, hp: 2500, speed: 4.5, dmg: 15, cd: 1.0,
              boss: true, phase2Name: T('enemy.boss.phase2Name' /* 赤熱形態 */), barColors: ['#e08a3a', '#ff4a2a'] },

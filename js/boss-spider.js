@@ -81,7 +81,8 @@ function updateHazards(w, dt) {
     h.t -= dt;
     if (h.t > 0) continue;
     h.done = true;
-    if (!P.dead && Math.hypot(P.x - h.x, P.y - h.y) < h.r + P.r) hurtPlayer(w, h.dmg);
+    const hd = Math.hypot(P.x - h.x, P.y - h.y);
+    if (!P.dead && hd < h.r + P.r) hurtPlayer(w, h.dmg, (P.x - h.x) / (hd || 1), (P.y - h.y) / (hd || 1), 6);   // 落晶の衝撃で外へ押し出される
     for (let i = 0; i < 8; i++) {
       const a = rand(0, Math.PI * 2), s = rand(3, 9);
       w.fx.push({ type: 'gib', x: h.x, y: h.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.6), max: 0.6, size: rand(0.15, 0.3), color: '#9fdcff' });
@@ -145,7 +146,7 @@ function updateSpider(w, e, dt) {
       e.a = turnToward(e.a, Math.atan2(my, mx), 3 * dt);
       dvx = Math.cos(e.a) * spd;
       dvy = Math.sin(e.a) * spd;
-      if (d < e.r + P.r + 0.4 && e.cd <= 0) { e.cd = 1; hurtPlayer(w, e.def.dmg); }
+      if (d < e.r + P.r + 0.4 && e.cd <= 0) { e.cd = 1; hurtPlayer(w, e.def.dmg, dx / d, dy / d, HURT_KNOCK.boss); }
       if (e.st <= 0) spiderPick(w, e, d);
       break;
     }
