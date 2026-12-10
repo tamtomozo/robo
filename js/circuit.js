@@ -186,6 +186,13 @@ function evalCond(tile, P, w) {
     case 'c_jump': return canJump(P);
     case 'c_boss': return !!(w.boss && w.boss.hp > 0) || !!w.abyss;   // 地底エリアの相手はボス扱い
     case 'c_bwind': return !!(w.boss && w.boss.hp > 0 && /_wind$/.test(w.boss.state));   // 予備動作の状態は名前が *_wind
+    case 'c_ewind': {   // 一般エネミーの予備動作（battle.js の updateEnemies の e.wind）。ボスは c_bwind で読む
+      const r = Math.min(prm, P.st.sensor);
+      for (const e of w.enemies) {
+        if (e.wind > 0 && Math.hypot(e.x - P.x, e.y - P.y) - e.r <= r) return true;
+      }
+      return false;
+    }
     case 'c_kind': {
       const n = nearestEnemy(w, P, P.st.sensor);
       if (!n || !n.e.def) return false;   // 対戦・地底エリアの相手（機体）はどれでもない

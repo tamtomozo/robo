@@ -541,6 +541,9 @@ const TILE_DEFS = {
   c_boss:    { kind: 'cond', group: 'cond', name: T('tile.c_boss.name' /* ボスが出現しているか */), short: T('tile.c_boss.short' /* ボス? */), mini: T('tile.c_boss.mini' /* ボス? */), icon: '◇' },
   // ボスの予備動作（突進・叩きつけ・跳びかかりなどの構え。地面に予告が出ている間）を読む
   c_bwind:   { kind: 'cond', group: 'cond', name: T('tile.c_bwind.name' /* ボスが攻撃の構えをとっているか（予備動作中） */), short: T('tile.c_bwind.short' /* ボス構え */), mini: T('tile.c_bwind.mini' /* 構え */), icon: '◇' },
+  // 一般エネミーの攻撃の予備動作（足元に赤い輪が出ている間）を読む。センサーの届く距離までしか見えない
+  c_ewind:   { kind: 'cond', group: 'cond', name: T('tile.c_ewind.name' /* ○m以内の敵が攻撃の構えをとっているか */), short: T('tile.c_ewind.short' /* 敵構え */), mini: T('tile.c_ewind.mini' /* 敵構え */), icon: '◇',
+               params: [3, 5, 10, 20, 30], unit: 'm', dp: 1 },
   // センサー内でいちばん近い敵の種類（小型＝スカラベ / 射撃型＝スピッター / 大型＝トロール・ボス / 輝晶＝レア個体）
   c_kind:    { kind: 'cond', group: 'cond', name: T('tile.c_kind.name' /* 最寄りの敵は○か */), short: T('tile.c_kind.short' /* 敵種 */), mini: T('tile.c_kind.mini' /* 敵種 */), icon: '◇',
                params: [T('tile.c_kind.param.0' /* 小型 */), T('tile.c_kind.param.1' /* 射撃型 */), T('tile.c_kind.param.2' /* 大型 */), T('tile.c_kind.param.3' /* 輝晶 */)], unit: '', dp: 0 },
