@@ -104,11 +104,12 @@ const Report = {
     const timeN = s.res.filter(r => r === 'time').length;
     if (timeN) notes.push(T('R057' /* {n}地区は活動時間の区切りまでに掃討しきれませんでした。火… */, { n: timeN }));
     if (w.result === 'win' && w.act < ACT_LIMIT - ACT_SEG) notes.push(T('R010' /* 迅速な任務遂行です。敵数を増やして挑戦してみましょう。 */));
-    if (lostAny) notes.push(T('R011' /* 機体大破により、回収した鉱石の半分を失いました。 */));
+    const fled = w.result === 'retreat';   // 撤退も大破と同じく半分を失う（battle.js の finishOre）
+    if (lostAny) notes.push(fled ? T('R087' /* 撤退により、回収した鉱石の半分を失いました。 */) : T('R011' /* 機体大破により、回収した鉱石の半分を失いました。 */));
     if (ore.field) notes.push(T('R012' /* フィールドに残した鉱石 {n}個は回収できませんでした（地区… */, { n: ore.field }));
     if (s.rareKills) notes.push(T('R013' /* レア個体を {n}体 撃破しました。落としたブースターはガレ… */, { n: s.rareKills }));
     else if (s.rareSeen) notes.push(T('R014' /* レア個体を検知しましたが、撃破できませんでした。 */));
-    if (ore.lostParts.length) notes.push(T('R015' /* 機体大破により、回収したブースター {n}個を失いました。 */, { n: ore.lostParts.length }));
+    if (ore.lostParts.length) notes.push(fled ? T('R088' /* 撤退により、回収したブースター {n}個を失いました。 */, { n: ore.lostParts.length }) : T('R015' /* 機体大破により、回収したブースター {n}個を失いました。 */, { n: ore.lostParts.length }));
     if (ore.fieldParts) notes.push(T('R016' /* フィールドに残したブースター {n}個は回収できませんでした… */, { n: ore.fieldParts }));
     if (ORES.some(k => ore.gain[k.id])) notes.push(T('R017' /* 持ち帰った鉱石は、ガレージの「強化」タブでパーツの強化に使え… */));
     if (!notes.length) notes.push(T('R018' /* 特記事項なし。良好な戦闘データです。 */));
@@ -131,7 +132,7 @@ const Report = {
           </table>
           <h3>${T('R025' /* 回収鉱石 */)}</h3>
           <table class="rep">
-            <tr><th></th><td>${T('R026' /* 回収 */)}</td>${lostAny ? `<td>${T('R027' /* 大破で喪失 */)}</td>` : ''}<td>${T('R028' /* 持ち帰り */)}</td><td>${T('R029' /* 所持数 */)}</td></tr>
+            <tr><th></th><td>${T('R026' /* 回収 */)}</td>${lostAny ? `<td>${w.result === 'retreat' ? T('R089' /* 撤退で喪失 */) : T('R027' /* 大破で喪失 */)}</td>` : ''}<td>${T('R028' /* 持ち帰り */)}</td><td>${T('R029' /* 所持数 */)}</td></tr>
             ${ORES.map(k => `<tr><th><i class="ore-dot" style="background:${k.color}"></i>${k.name}</th><td>${ore.collected[k.id]}</td>${lostAny ? `<td class="lost">−${ore.lost[k.id]}</td>` : ''}<td class="gain">+${ore.gain[k.id]}</td><td>${Game.save.ore[k.id]}</td></tr>`).join('')}
           </table>
           ${ore.parts.length || ore.lostParts.length ? `<h3>${T('R030' /* 回収ブースター */)} <small>${T('R031' /* レア個体 {n} / {rareSeen}体 撃破 */, { n: s.rareKills, rareSeen: s.rareSeen })}</small></h3>

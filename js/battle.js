@@ -1506,20 +1506,23 @@ function collectAllOres(w) {
   addLog(w, T('B032' /* 回収ドローン：残りの鉱石を回収（{oreTxt}） */, { oreTxt }), '#c9e0ff');
 }
 
-// 戦闘終了時の鉱石の精算。帰還・勝利は全回収、撤退は拾った分のみ、大破は拾った分の半分を失う
+// 戦闘終了時の鉱石の精算。勝利・帰還・活動限界は全回収。
+// 撤退と大破は同じ扱い：フィールドに残った分は持ち帰れず、拾った分の半分も失う
+// （HP が減ったのを見て撤退すれば大破の罰を逃れられる、という抜け道をふさぐ。地区を掃討したときの「基地に帰還」は罰なし）
 function finishOre(w) {
   if (w.oreResult) return w.oreResult;
   let field = 0, fieldParts = 0;
   if (w.result === 'win' || w.result === 'return' || w.result === 'timeout') collectAllOres(w);
   else { field = w.ores.length; fieldParts = w.loot.length; }
+  const penalty = w.result === 'lose' || w.result === 'retreat';
   const lost = emptyOre(), gain = emptyOre();
   for (const k of ORES) {
-    lost[k.id] = w.result === 'lose' ? Math.floor(w.ore[k.id] / 2) : 0;
+    lost[k.id] = penalty ? Math.floor(w.ore[k.id] / 2) : 0;
     gain[k.id] = w.ore[k.id] - lost[k.id];
   }
-  // ブースター：大破すると回収したうちの半分（切り捨て）をランダムに失う
+  // ブースター：大破・撤退すると回収したうちの半分（切り捨て）をランダムに失う
   const keep = w.parts.slice(), lostParts = [];
-  if (w.result === 'lose') {
+  if (penalty) {
     for (let n = Math.floor(keep.length / 2); n > 0; n--) lostParts.push(keep.splice((Math.random() * keep.length) | 0, 1)[0]);
   }
   w.oreResult = { collected: Object.assign({}, w.ore), lost, gain, field, parts: keep, lostParts, fieldParts };
@@ -2941,7 +2944,7 @@ const Battle = {
     this.paused = true;
     this.syncCtl();
     const ok = await Ask.open(w.abyss ? T('B141' /* 撤退しますか？ この層の戦いは負けになります。 */)
-      : w.vs ? T('B115' /* 降参しますか？ */) : T('B114' /* 撤退しますか？ フィールドに残っている鉱石とブースターは持ち… */));
+      : w.vs ? T('B115' /* 降参しますか？ */) : T('B114' /* 撤退しますか？ 大破と同じく、回収した鉱石とブースターの半分… */));
     this.paused = was;
     this.syncCtl();
     this.last = performance.now();
@@ -2987,7 +2990,8 @@ const Battle = {
     if (this.confirmOpen) {
       if (e.code === 'Enter' || e.code === 'KeyY') this.answerConfirm(true);
       // 基地に帰還は N（ボタンにも N と表示。全画面中の Esc はブラウザが全画面の解除に使うため。Esc も全画面でなければ使える）
-      if (e.code === 'Escape' || e.code === 'KeyN') this.answerConfirm(false);
+      // 撤退のキー（BackSpace）も、ここでは罰のない「基地に帰還」として受ける
+      if (e.code === 'Escape' || e.code === 'KeyN' || e.code === 'Backspace') this.answerConfirm(false);
       e.preventDefault();
       return;
     }
@@ -3001,8 +3005,9 @@ const Battle = {
       case 'KeyE': if (!w.result) setPlayerRatio(w, w.player, w.player.st.ratio + 0.05); break;
       case 'KeyX': this.xray = !this.xray; break;
       // 撤退は BackSpace。全画面中の Esc はブラウザが全画面の解除に使ってゲームに届かないため（Esc も全画面でなければ使える）
+      // 撤退すると回収した物の半分を失うので、ボタンと同じく止めてから確かめる（対戦では降参）
       case 'Backspace': case 'Escape':
-        if (!w.result) { if (w.vs) vsEnd(w, 'lose', 'surrender'); else endBattle(w, 'retreat'); }   // 対戦では降参
+        if (!e.repeat) this.askRetreat();
         e.preventDefault();
         break;
     }

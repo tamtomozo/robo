@@ -568,8 +568,8 @@ Ore gained: {txt}{warn}
   B112: { ja: '撤退', en: 'Retreat' },
   B113: { ja: '降参', en: 'Surrender' },
   B114: {
-    ja: '撤退しますか？\nフィールドに残っている鉱石とブースターは持ち帰れません。',
-    en: 'Retreat?\nOre and boosters still lying on the field will be left behind.',
+    ja: '撤退しますか？\n大破と同じく、回収した鉱石とブースターの半分を失います。フィールドに残っている鉱石とブースターも持ち帰れません。\n（地区を掃討したときに「基地に帰還」を選べば、失わずに持ち帰れます）',
+    en: 'Retreat?\nJust like losing your machine, you will lose half the ore and boosters you collected, and anything still lying on the field will be left behind.\n(Choose "Return to base" after clearing a district to bring everything back.)',
   },
   B115: { ja: '降参しますか？', en: 'Surrender?' },
   B116: { ja: '腕＋', en: 'ARM+' },
@@ -737,6 +737,9 @@ Ore gained: {txt}{warn}
     ja: '回路{c}：一度も実行されなかったタイルが {n} 個あります。矢印のつながりを確認してください。',
     en: ({ c, n }) => `Circuit ${c}: ${n} tile${n === 1 ? ' was' : 's were'} never executed. Check how the arrows connect.`,
   },
+  R087: { ja: '撤退により、回収した鉱石の半分を失いました。', en: 'Lost half the collected ore by retreating.' },
+  R088: { ja: '撤退により、回収したブースター {n}個を失いました。', en: ({ n }) => `Lost ${n} collected booster${n === 1 ? '' : 's'} by retreating.` },
+  R089: { ja: '撤退で喪失', en: 'Lost' },
 
   // ---------------------------------------------------------------- データ：スロット（スケルトンジョイント）
   'slot.headCpu.label': { ja: '頭部A', en: 'Head A' },
