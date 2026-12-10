@@ -983,13 +983,15 @@ const Garage = {
       // 荒野・洞窟：ボスを倒した層は ✔（次の層を解放済みか、最深部なら制圧済み）
       const cleared = !F.duel && (f < reached[F.id] || (f === fieldFloors(F) && Game.save.conquered[F.id]));
       const tip = F.duel ? (lock ? T('G181' /* ひとつ上の層の地底のマシンを倒すと解放 */) : abyssMech(f).name)
-        : lock ? T('G127' /* 一つ上の層のボスを倒すと解放 */) : T('G128' /* 耐久 {hp} / 攻撃力 {dmg} */, { hp: fmtMul(floorMul(f).hp), dmg: fmtMul(floorMul(f).dmg) });
+        : lock ? T('G127' /* 一つ上の層のボスを倒すと解放 */) : T('G128' /* 耐久 {hp} / 攻撃力 {dmg} */, { hp: fmtMul(floorMul(f).hp), dmg: fmtMul(floorMul(f).dmg) })
+          + floorRule(F, f).ids.map(id => ' / ' + floorRuleName(F, id)).join('');
       btns += `<button class="${f === floor ? 'sel' : ''}${lock ? ' lock' : ''}" data-f="${f}" ${lock ? 'disabled' : ''}
         title="${tip}">${lock ? '🔒' : ''}${floorName(f)}${cleared ? ' ✔' : ''}</button>`;
     }
     fl.innerHTML = `<div class="floor-btns">${btns}</div>
       <p>${M ? T('G182' /* {floor}「{sub}」の相手：{name} 層はレベル… */, { floor: floorName(floor), sub: M.sub, name: M.name })
-        : T('G129' /* {floor}のエネミー（ボス含む）：耐久 {hp} / 攻… */, { floor: floorName(floor), hp: fmtMul(fm.hp), dmg: fmtMul(fm.dmg), ore: fmtMul(fm.ore) })}</p>`;
+        : T('G129' /* {floor}のエネミー（ボス含む）：耐久 {hp} / 攻… */, { floor: floorName(floor), hp: fmtMul(fm.hp), dmg: fmtMul(fm.dmg), ore: fmtMul(fm.ore) })}</p>
+      ${M ? '' : floorRule(F, floor).ids.map(id => `<p class="floor-rule">${T('G192' /* 異変：{name} — {desc} */, { name: floorRuleName(F, id), desc: FLOOR_RULE_DEFS[id].desc })}</p>`).join('')}`;
     fl.querySelectorAll('button:not([disabled])').forEach(b => {
       b.onclick = () => { Game.save.floor[F.id] = +b.dataset.f; Game.persist(); this.renderSortie(); };
     });
@@ -1006,8 +1008,9 @@ const Garage = {
     this.portrait = null;
     document.getElementById('enemyCount').value = n;
     document.getElementById('enemyCountVal').textContent = T('G145' /* {n} 体 */, { n });
+    const rule = floorRule(F, floor);   // 層の異変で、敵の数と顔ぶれが変わる
     const rows = DS.map((D, i) => {
-      const comp = enemyComposition(n, D);
+      const comp = enemyComposition(districtEnemyCount(n, rule), D, rule);
       const cnt = t => comp.filter(x => x === t).length;
       return `<tr><td>${T('G130' /* {name}「{sub}」 */, { name: D.name, sub: D.sub })}</td><td>${cnt('scarab')}</td><td>${cnt('spitter')}</td><td>${cnt('troll')}</td><td>${T('G146' /* 第1〜{n}地区 */, { n: i + 1 })}</td></tr>`;
     }).join('');

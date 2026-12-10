@@ -564,6 +564,9 @@ table.vs-rep td b { color: #f0c890; }
 .floor-btns button.sel { border-color: #e08a3a; background: #4a3420; color: #ffd8a0; box-shadow: 0 0 0 1px #e08a3a inset; }
 .floor-btns button.lock { opacity: 0.4; cursor: default; }
 .floor-select p { margin: 0; }
+/* 層の異変（data.js の FLOOR_RULES） */
+.floor-select p.floor-rule { margin-top: 4px; color: #ffb878; }
+.floor-select p.floor-rule::before { content: '⚠ '; }
 .floor-select b { color: #ffb050; }
 .floor-select small { display: block; color: #a89a80; font-size: 11px; margin-top: 2px; }
 /* 地底エリア（abyss.js）：フィールドのカードは下の段に横いっぱい。出撃タブにその層の地底のマシンを紹介する */

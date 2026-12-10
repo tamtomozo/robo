@@ -185,6 +185,19 @@ function evalCond(tile, P, w) {
     case 'c_ready_r': return armReady(P.arms.R);
     case 'c_jump': return canJump(P);
     case 'c_boss': return !!(w.boss && w.boss.hp > 0) || !!w.abyss;   // 地底エリアの相手はボス扱い
+    case 'c_bwind': return !!(w.boss && w.boss.hp > 0 && /_wind$/.test(w.boss.state));   // 予備動作の状態は名前が *_wind
+    case 'c_kind': {
+      const n = nearestEnemy(w, P, P.st.sensor);
+      if (!n || !n.e.def) return false;   // 対戦・地底エリアの相手（機体）はどれでもない
+      const e = n.e;
+      switch (tile.p) {
+        case 0: return e.type === 'scarab';
+        case 1: return e.type === 'spitter';
+        case 2: return e.type === 'troll' || !!e.def.boss;
+        case 3: return !!e.rare;
+      }
+      return false;
+    }
     case 'c_rand': return Math.random() * 100 < prm;
     case 'c_proj': {
       for (const s of w.eshots) {

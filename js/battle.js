@@ -63,6 +63,7 @@ function setPlayerRatio(w, P, v) {
   if (Math.abs(r - P.st.ratio) < 0.001) return;
   if (!P.rival) Sound.play('ratio', { up: r > P.st.ratio });   // 対戦相手の切り替えは鳴らさない
   P.st = computeStats(P.build, r, P.upgrades);
+  if (P.sensorMul) P.st.sensor *= P.sensorMul;   // 層の異変（砂嵐・胞子の霧）
   P.arms.L.perf = P.st.armL;
   P.arms.R.perf = P.st.armR;
   addLog(w, T('B002' /* 出力配分：腕 {arm}% / 脚 {leg}% */, { arm: Math.round(r * 100), leg: Math.round((1 - r) * 100) }), '#c9a0ff');
@@ -145,8 +146,10 @@ function createWorld(save) {
   if (F.duel) return createAbyssWorld(save, F);   // （地底エリアは templeOpen のときだけ選べる。garage.js / main.js）   // 地底エリア：地底文明のマシンと1対1（abyss.js）
   const { FW, H } = geo.size(F);
   const floor = clamp(save.floor[F.id] | 0, 1, FLOORS);
+  const rule = floorRule(F, floor);   // この層の異変（data.js の FLOOR_RULES）
   const w = {
     field: F, floor, fm: floorMul(floor),   // 出撃した層 / その層のエネミー強化倍率（耐久・攻撃・鉱石）
+    rule, distN: districtEnemyCount(save.enemyCount, rule),   // 異変 / 1地区あたりの敵の数（異変で増減。perDistrict はボスの耐久に使う）
     geo, FW, H, district: 0, open: 1, full: false, perDistrict: save.enemyCount,
     time: 0, act: 0, actWarned: false, timeUp: false, segTotal: 0, enemies: [], pshots: [], eshots: [], fx: [], scorch: [], rocks: [], decor: [],
     webs: [], hazards: [],   // 蜘蛛の巣（機体が減速する）/ 落下予告の出ている攻撃（boss-spider.js）
@@ -158,7 +161,7 @@ function createWorld(save) {
     stats: {
       kills: { scarab: 0, spitter: 0, troll: 0, boss: 0 }, dmgDealt: 0, dmgTaken: 0,
       shots: { L: 0, R: 0 }, hits: { L: 0, R: 0 }, dmgBy: { L: 0, R: 0 },
-      distance: 0, total: save.enemyCount, bossAt: null, cleared: 0,
+      distance: 0, total: districtEnemyCount(save.enemyCount, rule), bossAt: null, cleared: 0,
       rareSeen: 0, rareKills: 0,
       res: [],   // 地区ごとの結果：'clear'（掃討）/ 'time'（活動時間の区切りで次へ）
     },
@@ -166,6 +169,13 @@ function createWorld(save) {
   w.start = geo.start(F);
   geo.init(w);
   w.player = createPlayer(save);
+  w.player.sensorMul = rule.sensor;   // 砂嵐・胞子の霧：センサーの届く距離が落ちる（出力配分を変えて性能を計算し直しても残す）
+  w.player.st.sensor *= rule.sensor;
+  if (rule.surge) {   // 長い脈動
+    w.surgeDur = rule.surge.dur;
+    w.surgeGap = rule.surge.gap;
+    w.surge.t = rand(rule.surge.first[0], rule.surge.first[1]);
+  }
   w.player.x = w.start.x;
   w.player.y = w.start.y;
   w.player.a = w.start.a;
@@ -190,6 +200,7 @@ function createWorld(save) {
   makeVeins(w);
   addLog(w, T('B003' /* 戦闘モード起動。{name} {floor}へ降下完了。 */, { name: F.name, floor: floorName(floor) }), '#9fe0b0');
   if (floor > 1) addLog(w, T('B004' /* 深層の敵性生体：耐久 {hp} / 攻撃力 {dmg} */, { hp: fmtMul(w.fm.hp), dmg: fmtMul(w.fm.dmg) }), '#ffb070');
+  for (const id of rule.ids) addLog(w, T('B146' /* 異変：{name} — {desc} */, { name: floorRuleName(F, id), desc: FLOOR_RULE_DEFS[id].desc }), '#ff9a5a');
   startDistrict(w);
   return w;
 }
@@ -210,7 +221,7 @@ function rockPoints(r) {
 // 前の地区の残敵（出現待ちを含む）はそのまま残り、新しい地区の敵が加わる
 function startDistrict(w) {
   const D = w.field.districts[w.district];
-  const comp = enemyComposition(w.perDistrict, D);
+  const comp = enemyComposition(w.distN, D, w.rule);
   for (let i = comp.length - 1; i > 0; i--) {
     const j = (Math.random() * (i + 1)) | 0;
     [comp[i], comp[j]] = [comp[j], comp[i]];
@@ -218,13 +229,13 @@ function startDistrict(w) {
   w.queue = comp.concat(w.queue || []);   // 末尾から出現するので、前の地区の出現待ちが先に出る
   w.reinT = 0;
   w.reinLogged = false;
-  while (w.queue.length && w.enemies.length < MAX_ACTIVE_ENEMIES) spawnEnemy(w, w.queue.pop(), null);
+  while (w.queue.length && w.enemies.length < w.rule.active) spawnEnemy(w, w.queue.pop(), null);
   w.segTotal = w.enemies.filter(e => !e.def.boss).length + w.queue.length;
   w.timeUp = false;
   w.phase = 'fight';
-  w.banner = { title: `${floorName(w.floor)} ${districtLabel(D)}`, sub: T('B005' /* 敵性生体反応 {perDistrict}体 */, { perDistrict: w.perDistrict }), t: 3 };
+  w.banner = { title: `${floorName(w.floor)} ${districtLabel(D)}`, sub: T('B005' /* 敵性生体反応 {perDistrict}体 */, { perDistrict: w.distN }), t: 3 };
   Sound.play('radio');
-  addLog(w, T('B006' /* {district}：敵性生体反応 {perDistrict… */, { district: districtLabel(D), perDistrict: w.perDistrict }), '#ffd24a');
+  addLog(w, T('B006' /* {district}：敵性生体反応 {perDistrict… */, { district: districtLabel(D), perDistrict: w.distN }), '#ffd24a');
 }
 
 // 確認ダイアログで「進む」を選んだとき
@@ -233,7 +244,7 @@ function advanceDistrict(w) {
   if (w.district < DS.length - 1) {
     w.district++;
     w.open = w.district + 1;
-    w.stats.total += w.perDistrict;
+    w.stats.total += w.distN;
     addLog(w, T('B007' /* 封鎖線を解除。{name}へ進攻する。 */, { name: DS[w.district].name }), '#9fe0b0');
     startDistrict(w);
   } else {
@@ -300,7 +311,7 @@ function surgeBreath(w) { return 0.5 - 0.5 * Math.cos(w.surge.ph * Math.PI * 2);
 function updateSurge(w, dt) {
   const S = w.surge;
   const ok = !w.result && (w.phase === 'fight' || w.phase === 'boss');
-  const dur = w.surgeDur || SURGE.dur, gap = w.surgeGap || SURGE.gap;   // 地底エリアは長さ・間隔が違う（abyss.js）
+  const dur = w.surgeDur || SURGE.dur, gap = w.surgeGap || SURGE.gap;   // 地底エリア（abyss.js）と「長い脈動」の層は長さ・間隔が違う
   if (S.state === 'idle') {
     if (ok) S.t -= dt;
     if (S.t <= 0) {
@@ -446,7 +457,7 @@ function updatePhase(w, dt) {
   if (w.result) return;
   if ((w.phase === 'fight' || w.phase === 'boss') && w.queue.length) {
     w.reinT -= dt;
-    if (w.reinT <= 0 && w.enemies.length < MAX_ACTIVE_ENEMIES) {
+    if (w.reinT <= 0 && w.enemies.length < (w.rule ? w.rule.active : MAX_ACTIVE_ENEMIES)) {
       spawnEnemy(w, w.queue.pop(), null);
       w.reinT = 0.6;
       if (!w.reinLogged) { w.reinLogged = true; addLog(w, T('B016' /* 増援接近：後続 {n}体 */, { n: w.queue.length + 1 }), '#ffb070'); }
@@ -1819,6 +1830,7 @@ function drawScreenTint(ctx, w, VW, VH, px, py) {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, VW, VH);
   }
+  if (w.player && w.player.sensorMul < 1) drawFog(ctx, w, VW, VH, px, py);
   // 大地の脈動：画面の縁が呼吸に合わせて赤く脈打つ
   const sk = w.surge.k;
   if (sk > 0) {
@@ -1829,6 +1841,40 @@ function drawScreenTint(ctx, w, VW, VH, px, py) {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, VW, VH);
   }
+}
+
+// 層の異変「砂嵐」（荒野）/「胞子の霧」（洞窟）：機体から離れるほど霞み、砂粒・胞子が流れる。
+// 画面に重ねるだけなので 2D・3D のどちらでも同じ。乱数は使わない（戦闘の乱数の並びを変えない）
+function drawFog(ctx, w, VW, VH, px, py) {
+  const cave = !!w.field.dark, t = w.time;
+  const col = cave ? '110,150,105' : '196,156,98';
+  const m = Math.min(VW, VH);
+  const g = ctx.createRadialGradient(px, py, m * 0.16, px, py, Math.max(VW, VH) * 0.62);
+  g.addColorStop(0, `rgba(${col},0)`);
+  g.addColorStop(0.45, `rgba(${col},${cave ? 0.22 : 0.3})`);
+  g.addColorStop(1, `rgba(${col},${cave ? 0.5 : 0.62})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, VW, VH);
+  // 流れる粒：砂嵐は横へ速く流れる筋、胞子はゆっくり漂う点
+  ctx.save();
+  const n = cave ? 70 : 110;
+  for (let i = 0; i < n; i++) {
+    const h1 = ((i * 7919) % 997) / 997, h2 = ((i * 6271) % 991) / 991, h3 = ((i * 3571) % 983) / 983;
+    if (cave) {
+      const x = ((h1 * VW + Math.sin(t * 0.3 + i) * 40 + t * (6 + 10 * h3)) % (VW + 40) + VW + 40) % (VW + 40) - 20;
+      const y = ((h2 * VH - t * (8 + 14 * h3)) % (VH + 40) + VH + 40) % (VH + 40) - 20;
+      ctx.fillStyle = `rgba(190,230,170,${0.18 + 0.25 * h3})`;
+      ctx.beginPath(); ctx.arc(x, y, 1.2 + 2 * h3, 0, Math.PI * 2); ctx.fill();
+    } else {
+      const sp = 260 + 380 * h3, len = 14 + 30 * h3;
+      const x = ((h1 * (VW + 200) + t * sp) % (VW + 200)) - 100;
+      const y = h2 * VH + Math.sin(t * 1.3 + i) * 6;
+      ctx.strokeStyle = `rgba(236,206,156,${0.22 + 0.3 * h3})`;
+      ctx.lineWidth = 1.2 + 1.2 * h3;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - len, y - len * 0.12); ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 // 機体（自機・対戦相手）。対戦では足元に色の輪（自機は青、相手は赤）を描く
@@ -2812,7 +2858,7 @@ const Battle = {
       next = T('B049' /* 次：ボス戦 — {boss}全地区（第1〜第{count}地… */, { boss: ENEMY_DEFS[w.field.boss].name, count: DS.length });
     } else {
       const N = DS[w.district + 1];
-      next = T('B050' /* 次：{district} 敵 {perDistrict}体第… */, { district: districtLabel(N), perDistrict: w.perDistrict, n: w.district + 2 });
+      next = T('B050' /* 次：{district} 敵 {perDistrict}体第… */, { district: districtLabel(N), perDistrict: w.distN, n: w.district + 2 });
     }
     const carry = w.enemies.length + w.queue.length;
     document.getElementById('confirm-title').textContent = w.timeUp

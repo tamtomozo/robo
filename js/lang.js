@@ -443,6 +443,7 @@ Ore gained: {txt}{warn}
   },
   G190: { ja: 'レベル{n}をクリアすると解放', en: 'Clear level {n} to unlock' },
   G191: { ja: '{floor}を{level}でクリアすると解放', en: 'Clear {floor} at {level} to unlock' },
+  G192: { ja: '異変：{name} — {desc}', en: 'Anomaly: {name} — {desc}' },
 
   G186: {
     ja: `聖域の半径は{r}m。{at}秒から結界が狭まり、{end}秒で半径{min}mになる。{time}秒で決着がつかなければ残りHPの割合で勝敗を決める。<br>
@@ -603,6 +604,7 @@ Ore gained: {txt}{warn}
   B143: { ja: '回路切替：回路{n}', en: 'Switched to circuit {n}' },
   B144: { ja: '回路{n} モニター {grid}×{grid} @{clock}Hz', en: 'CIRCUIT {n} MONITOR {grid}×{grid} @{clock}Hz' },
   B145: { ja: '回路{n}', en: 'CIRC {n}' },
+  B146: { ja: '異変：{name} — {desc}', en: 'Anomaly: {name} — {desc}' },
 
   // ---------------------------------------------------------------- R：戦闘レポート
   R001: { ja: '任務完了 — {floor} 制圧・ボス撃破', en: 'Mission Complete — {floor} secured, boss destroyed' },
@@ -740,6 +742,12 @@ Ore gained: {txt}{warn}
   R087: { ja: '撤退により、回収した鉱石の半分を失いました。', en: 'Lost half the collected ore by retreating.' },
   R088: { ja: '撤退により、回収したブースター {n}個を失いました。', en: ({ n }) => `Lost ${n} collected booster${n === 1 ? '' : 's'} by retreating.` },
   R089: { ja: '撤退で喪失', en: 'Lost' },
+  R090: { ja: '{name}：センサーの届く距離は、いつもの {pct}%（{m}m）に落ちていました。', en: '{name}: your sensor range was cut to {pct}% of normal ({m} m).' },
+  R091: { ja: '{name}：一般エネミーの半分ほどが{enemy}でした。', en: '{name}: about half of the regular enemies were {enemy}s.' },
+  R092: { ja: '{name}：{enemy}だけが、いつもの {k} 倍の数で押し寄せ、同時に {n}体まで出てきていました。', en: '{name}: only {enemy}s came, {k}× the usual number, with up to {n} on the field at once.' },
+  R093: { ja: '{name}：一般エネミーの半分が{enemy}でした（数はいつもの {k} 倍）。', en: '{name}: half of the regular enemies were {enemy}s ({k}× the usual number).' },
+  R094: { ja: '{name}：大地の脈動は {a}〜{b}秒続き、鎮まってから {c}〜{d}秒で次が来ていました。', en: '{name}: each ground pulse lasted {a}–{b} s, and the next came {c}–{d} s after it subsided.' },
+  R095: { ja: '{floor}の異変：{name} — {desc}', en: 'Anomaly on {floor}: {name} — {desc}' },
 
   // ---------------------------------------------------------------- データ：スロット（スケルトンジョイント）
   'slot.headCpu.label': { ja: '頭部A', en: 'Head A' },
@@ -938,6 +946,19 @@ Ore gained: {txt}{warn}
     en: 'The machine of the subterranean king. It glides around you on six legs, shifting its output at will as it pours in piercing shells and gatling fire.',
   },
 
+  // ---------------------------------------------------------------- データ：層の異変（data.js の FLOOR_RULE_DEFS）
+  'rule.fog.name.wasteland': { ja: '砂嵐', en: 'Sandstorm' },
+  'rule.fog.name.cave': { ja: '胞子の霧', en: 'Spore Fog' },
+  'rule.fog.desc': { ja: 'センサーの届く距離が落ちる', en: 'Sensor range drops' },
+  'rule.nest.name': { ja: 'スピッターの巣', en: 'Spitter Nest' },
+  'rule.nest.desc': { ja: '遠くから撃つ敵が多い', en: 'Many enemies shoot from afar' },
+  'rule.swarm.name': { ja: 'スカラベの大波', en: 'Scarab Tide' },
+  'rule.swarm.desc': { ja: '小さく速い敵が大群で押し寄せる', en: 'Hordes of small, fast enemies' },
+  'rule.march.name': { ja: 'トロールの行進', en: 'Troll March' },
+  'rule.march.desc': { ja: '大きく硬い敵ばかり', en: 'Mostly big, tough enemies' },
+  'rule.surge.name': { ja: '長い脈動', en: 'Long Pulse' },
+  'rule.surge.desc': { ja: '大地の脈動が長く、静かな間が短い', en: 'Ground pulses last longer, with shorter lulls' },
+
   // ---------------------------------------------------------------- データ：回路タイルの分類
   'tilegroup.move.name': { ja: '移動', en: 'Move' },
   'tilegroup.atk.name': { ja: '攻撃', en: 'Attack' },
@@ -1007,6 +1028,16 @@ Ore gained: {txt}{warn}
   'tile.c_boss.name': { ja: 'ボスが出現しているか', en: 'Has the boss appeared?' },
   'tile.c_boss.short': { ja: 'ボス?', en: 'Boss?' },
   'tile.c_boss.mini': { ja: 'ボス?', en: 'B?' },
+  'tile.c_bwind.name': { ja: 'ボスが攻撃の構えをとっているか（予備動作中）', en: 'Is the boss winding up an attack?' },
+  'tile.c_bwind.short': { ja: 'ボス構え', en: 'Windup?' },
+  'tile.c_bwind.mini': { ja: '構え', en: 'BW?' },
+  'tile.c_kind.name': { ja: '最寄りの敵は○か', en: 'Is the nearest enemy ○?' },
+  'tile.c_kind.short': { ja: '敵種', en: 'Kind?' },
+  'tile.c_kind.mini': { ja: '敵種', en: 'K?' },
+  'tile.c_kind.param.0': { ja: '小型', en: 'Small' },
+  'tile.c_kind.param.1': { ja: '射撃型', en: 'Shooter' },
+  'tile.c_kind.param.2': { ja: '大型', en: 'Large' },
+  'tile.c_kind.param.3': { ja: '輝晶', en: 'Glimmering' },
   'tile.c_rand.name': { ja: 'ランダム（○%の確率でYES）', en: 'Random (YES with ○% chance)' },
   'tile.c_rand.short': { ja: '確率', en: 'Chance' },
   'tile.c_rand.mini': { ja: '確率', en: '%?' },

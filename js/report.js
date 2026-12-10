@@ -24,6 +24,19 @@ function circuitNotes(used, grid) {
   return notes;
 }
 
+// 層の異変の種明かし（data.js の FLOOR_RULE_DEFS）
+function floorRuleNote(w, id) {
+  const d = FLOOR_RULE_DEFS[id], name = `<b>${floorRuleName(w.field, id)}</b>`, P = w.player;
+  switch (id) {
+    case 'fog': return T('R090' /* {name}：センサーの届く距離は、いつもの {pct}%（… */, { name, pct: Math.round(d.sensor * 100), m: Math.round(P.st.sensor) });
+    case 'nest': return T('R091' /* {name}：一般エネミーの半分ほどが{enemy}でした。 */, { name, enemy: ENEMY_DEFS.spitter.name });
+    case 'swarm': return T('R092' /* {name}：{enemy}だけが、いつもの {k} 倍の数… */, { name, enemy: ENEMY_DEFS.scarab.name, k: d.count, n: d.active });
+    case 'march': return T('R093' /* {name}：一般エネミーの半分が{enemy}でした（数は… */, { name, enemy: ENEMY_DEFS.troll.name, k: d.count });
+    case 'surge': return T('R094' /* {name}：大地の脈動は {a}〜{b}秒続き、鎮まってか… */, { name, a: d.surge.dur[0], b: d.surge.dur[1], c: d.surge.gap[0], d: d.surge.gap[1] });
+  }
+  return '';
+}
+
 // 回路の実行ステップ数（回路を切り替えて使ったときは回路ごとの内訳も）
 function circuitStepsHTML(used) {
   const sum = used.reduce((a, o) => a + o.vm.steps, 0);
@@ -97,7 +110,10 @@ const Report = {
       notes.push(s.res.length < DS.length ? T('R053' /* 機体HP {pct}% で帰還しました。次は{name}以降… */, { pct, name: DS[s.res.length].name })
         : T('R054' /* 機体HP {pct}% で帰還しました。ボス戦に挑むには、さ… */, { pct }));
     }
+    // 層の異変：ガレージでは名前と1行だけ見せ、詳しい数字はここで明かす
+    for (const id of (w.rule ? w.rule.ids : [])) notes.push(floorRuleNote(w, id));
     if (w.unlocked) notes.push(T('R008' /* {name}の{floor}が解放されました。次の出撃は{f… */, { name: w.field.name, floor: floorName(w.unlocked), hp: fmtMul(floorMul(w.unlocked).hp), dmg: fmtMul(floorMul(w.unlocked).dmg) }));
+    if (w.unlocked) for (const id of floorRule(w.field, w.unlocked).ids) notes.push(T('R095' /* {floor}の異変：{name} — {desc} */, { floor: floorName(w.unlocked), name: floorRuleName(w.field, id), desc: FLOOR_RULE_DEFS[id].desc }));
     else if (w.result === 'win' && w.floor >= FLOORS) notes.push(T('R009' /* {name}の最深部 {floor}を制圧しました。 */, { name: w.field.name, floor: floorName(FLOORS) }));
     if (w.templeOpened) notes.unshift(`<b class="temple-open">${T('R083' /* 荒野と洞窟の最深部を制圧した。地の底への道が開く……出撃タブ… */, { name: FIELDS.find(f => f.duel).name })}</b>`);
     if (w.result === 'timeout') notes.push(T('R056' /* 活動限界（{min}分）に達しました。地区を早く掃討するほど… */, { min: ACT_LIMIT / 60 }));

@@ -408,7 +408,8 @@ const VS_FIELD = {
 // 階層：荒野・洞窟は第1〜第 FLOORS 層（各層は同じ3地区＋ボス。地底エリアは ABYSS.floors 層）。
 // 下の層ほどエネミー（ボス含む）の耐久・攻撃力が上がり、落とす鉱石も増える。ボスを倒すと次の層が解放される
 const FLOORS = 8;
-const FLOOR_STEP = { hp: 0.3, dmg: 0.15, ore: 0.15 };   // 1層下がるごとの増加（第8層で 耐久×3.1 / 攻撃×2.05 / 鉱石×2.05）
+// 層ごとの異変（FLOOR_RULES）を足したぶん、数字の伸びは抑えている（強化で押し切るより、回路を直すほうが早い層にする）
+const FLOOR_STEP = { hp: 0.25, dmg: 0.12, ore: 0.15 };   // 1層下がるごとの増加（第8層で 耐久×2.75 / 攻撃×1.84 / 鉱石×2.05）
 function floorMul(f) {
   const k = clamp(f | 0, 1, FLOORS) - 1;
   return { hp: 1 + FLOOR_STEP.hp * k, dmg: 1 + FLOOR_STEP.dmg * k, ore: 1 + FLOOR_STEP.ore * k };
@@ -423,12 +424,71 @@ function emptyFloors(v) {
   return o;
 }
 
-// 敵の構成（数と地区から決定的に決める。奥の地区ほど大型・射撃型が増える）
-function enemyComposition(n, D) {
+// ---------------------------------------------------------------------
+//  層ごとの異変：数字（耐久・攻撃）だけでなく、層ごとにルールを1つ変えて、それまでの回路のどこかが通じなくする
+//   （荒野・洞窟で同じ。名前だけフィールドで変わるものは name に field id ごとの名前を持つ）
+//   sensor = 機体のセンサーの届く距離の倍率 / count = 1地区あたりの敵の数の倍率（ボスの耐久は変えない）
+//   mix = 敵の構成（enemyComposition の troll・spitter を上書き。n体に1体。0 = 出ない）/ active = 同時に出る敵の上限
+//   surge = 大地の脈動 { first: 最初の脈動までの秒数, dur: 続く秒数, gap: 次までの秒数 }（battle.js の SURGE の代わり）
+//   詳しい数字はガレージでは見せず、戦闘後の所見で明かす（report.js）
+// ---------------------------------------------------------------------
+const FLOOR_RULE_DEFS = {
+  fog: {
+    name: { wasteland: T('rule.fog.name.wasteland' /* 砂嵐 */), cave: T('rule.fog.name.cave' /* 胞子の霧 */) },
+    desc: T('rule.fog.desc' /* センサーの届く距離が落ちる */),
+    sensor: 0.5,
+  },
+  nest: {
+    name: T('rule.nest.name' /* スピッターの巣 */), desc: T('rule.nest.desc' /* 遠くから撃つ敵が多い */),
+    mix: { spitter: 2 },
+  },
+  swarm: {
+    name: T('rule.swarm.name' /* スカラベの大波 */), desc: T('rule.swarm.desc' /* 小さく速い敵が大群で押し寄せる */),
+    mix: { troll: 0, spitter: 0 }, count: 1.5, active: 45,
+  },
+  march: {
+    name: T('rule.march.name' /* トロールの行進 */), desc: T('rule.march.desc' /* 大きく硬い敵ばかり */),
+    mix: { troll: 2, spitter: 0 }, count: 0.6,
+  },
+  surge: {
+    name: T('rule.surge.name' /* 長い脈動 */), desc: T('rule.surge.desc' /* 大地の脈動が長く、静かな間が短い */),
+    surge: { first: [15, 22], dur: [40, 55], gap: [18, 28] },
+  },
+};
+// 層 → 異変（第1層はなし。第7・8層は第2〜6層のものを重ねる）
+const FLOOR_RULES = [null, [], ['fog'], ['nest'], ['swarm'], ['march'], ['surge'], ['fog', 'nest'], ['fog', 'march', 'surge']];
+
+// フィールド F の floor 層の異変をまとめたもの（地底エリア・対戦では異変なし）
+function floorRule(F, floor) {
+  const ids = (F && !F.duel && F.districts && FLOOR_RULES[clamp(floor | 0, 1, FLOORS)]) || [];
+  const r = { ids, sensor: 1, count: 1, mix: {}, active: MAX_ACTIVE_ENEMIES, surge: null };
+  for (const id of ids) {
+    const d = FLOOR_RULE_DEFS[id];
+    if (d.sensor) r.sensor *= d.sensor;
+    if (d.count) r.count *= d.count;
+    if (d.mix) Object.assign(r.mix, d.mix);
+    if (d.active) r.active = Math.max(r.active, d.active);
+    if (d.surge) r.surge = d.surge;
+  }
+  return r;
+}
+function floorRuleName(F, id) {
+  const n = FLOOR_RULE_DEFS[id].name;
+  return typeof n === 'string' ? n : (n[F.id] || n.wasteland);
+}
+// 1地区あたりの敵の数（出撃タブの数に、異変の倍率をかける）
+function districtEnemyCount(n, rule) {
+  return Math.max(1, Math.round(n * (rule ? rule.count : 1)));
+}
+
+// 敵の構成（数と地区から決定的に決める。奥の地区ほど大型・射撃型が増える。層の異変があればそちらを使う）
+function enemyComposition(n, D, rule) {
+  const mix = (rule && rule.mix) || {};
+  const troll = 'troll' in mix ? mix.troll : D.troll, spitter = 'spitter' in mix ? mix.spitter : D.spitter;
   const list = [];
   for (let i = 0; i < n; i++) {
-    if (i % D.troll === D.troll - 1) list.push('troll');
-    else if (i % D.spitter === D.spitter - 1) list.push('spitter');
+    if (troll && i % troll === troll - 1) list.push('troll');
+    else if (spitter && i % spitter === spitter - 1) list.push('spitter');
     else list.push('scarab');
   }
   return list;
@@ -478,6 +538,11 @@ const TILE_DEFS = {
                params: [4, 8, 12], unit: 'm', dp: 1 },
   c_jump:    { kind: 'cond', group: 'cond', name: T('tile.c_jump.name' /* ジャンプ可能か（脚部 強化Lv6以上・再使用待ちでない） */), short: T('tile.c_jump.short' /* 跳躍OK */), mini: T('tile.c_jump.mini' /* 跳躍O */), icon: '◇' },
   c_boss:    { kind: 'cond', group: 'cond', name: T('tile.c_boss.name' /* ボスが出現しているか */), short: T('tile.c_boss.short' /* ボス? */), mini: T('tile.c_boss.mini' /* ボス? */), icon: '◇' },
+  // ボスの予備動作（突進・叩きつけ・跳びかかりなどの構え。地面に予告が出ている間）を読む
+  c_bwind:   { kind: 'cond', group: 'cond', name: T('tile.c_bwind.name' /* ボスが攻撃の構えをとっているか（予備動作中） */), short: T('tile.c_bwind.short' /* ボス構え */), mini: T('tile.c_bwind.mini' /* 構え */), icon: '◇' },
+  // センサー内でいちばん近い敵の種類（小型＝スカラベ / 射撃型＝スピッター / 大型＝トロール・ボス / 輝晶＝レア個体）
+  c_kind:    { kind: 'cond', group: 'cond', name: T('tile.c_kind.name' /* 最寄りの敵は○か */), short: T('tile.c_kind.short' /* 敵種 */), mini: T('tile.c_kind.mini' /* 敵種 */), icon: '◇',
+               params: [T('tile.c_kind.param.0' /* 小型 */), T('tile.c_kind.param.1' /* 射撃型 */), T('tile.c_kind.param.2' /* 大型 */), T('tile.c_kind.param.3' /* 輝晶 */)], unit: '', dp: 0 },
   c_rand:    { kind: 'cond', group: 'cond', name: T('tile.c_rand.name' /* ランダム（○%の確率でYES） */), short: T('tile.c_rand.short' /* 確率 */), mini: T('tile.c_rand.mini' /* 確率 */), icon: '◇',
                params: [25, 50, 75], unit: '%', dp: 1 },
 };
